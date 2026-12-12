@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { GetMetadataCommand, GetSubpageConfigsCommand, GetSubpageConfigCommand, REQUEST_TEMPLATE_TYPE } from '@remnawave/backend-contract';
+import { GetMetadataCommand, GetSubpageConfigsCommand, GetSubpageConfigCommand, GetSubpageConfigByShortUuidCommand, GetSubscriptionInfoByShortUuidCommand, REQUEST_TEMPLATE_TYPE } from '@remnawave/backend-contract';
 import { SubscriptionPageRawConfigSchema } from '@remnawave/subscription-page-types';
 
 const stockImage = 'remnawave/subscription-page:8.0.0@sha256:04e8d479afb3598024e4018e9e15cd7fe879938250090a690ba39f1ee91b79ac';
@@ -75,11 +75,41 @@ const configsPath = normalize(GetSubpageConfigsCommand.url);
 const configPath = normalize(GetSubpageConfigCommand.url(uuid));
 function normalize(value) { return new URL(String(value), 'http://fixture.invalid').pathname; }
 
+const browserPaths = ['active', 'expired', 'denied', 'missing', 'unavailable', 'unknown-origin'];
+const browserInfoPaths = new Map(browserPaths.map((value) => [normalize(GetSubscriptionInfoByShortUuidCommand.url(`browser-${value}`)), value]));
+const browserConfigPaths = new Map(browserPaths.map((value) => [normalize(GetSubpageConfigByShortUuidCommand.url(`browser-${value}`)), value]));
+const syntheticLink = 'https://info.netroute.cc/synthetic-link-123';
+const browserInfo = {
+  response: {
+    isFound: true,
+    user: {
+      shortUuid: 'synthetic-id', daysLeft: 20, trafficUsed: '1 GB', trafficLimit: '10 GB', lifetimeTrafficUsed: '1 GB',
+      trafficUsedBytes: '1000', trafficLimitBytes: '10000', lifetimeTrafficUsedBytes: '1000',
+      username: 'SYNTHETIC-PRIVATE-USERNAME', expiresAt: '2099-01-01T00:00:00.000Z', isActive: true,
+      userStatus: 'ACTIVE', trafficLimitStrategy: 'NO_RESET',
+    },
+    links: ['SYNTHETIC-PRIVATE-LINK'], ssConfLinks: { synthetic: 'SYNTHETIC-PRIVATE-CONFIG' }, subscriptionUrl: syntheticLink,
+  },
+};
+GetSubscriptionInfoByShortUuidCommand.ResponseSchema.parse(browserInfo);
+GetSubpageConfigByShortUuidCommand.ResponseSchema.parse({ response: { webpageAllowed: true, subpageConfigUuid: null } });
+
 const panel = createServer((req, res) => {
   const url = new URL(req.url, 'http://fixture.invalid');
   if (url.pathname === metadataPath) return json(res, metadata);
   if (url.pathname === configsPath) return json(res, configList);
   if (url.pathname === configPath) return json(res, { response: { config: checkedConfig.data } });
+  if (browserInfoPaths.has(url.pathname)) {
+    const which = browserInfoPaths.get(url.pathname);
+    if (which === 'missing' || which === 'unavailable') {
+      res.writeHead(which === 'missing' ? 404 : 503); return res.end();
+    }
+    const response = structuredClone(browserInfo);
+    if (which === 'expired') response.response.user.expiresAt = '2020-01-01T00:00:00.000Z';
+    if (which === 'unknown-origin') response.response.subscriptionUrl = 'https://unknown.invalid/synthetic-link-123';
+    return json(res, response);
+  }
+  if (browserConfigPaths.has(url.pathname)) return json(res, { response: { webpageAllowed: browserConfigPaths.get(url.pathname) !== 'denied', subpageConfigUuid: null } });
   if (url.pathname.startsWith('/api/sub/')) {
     seen.push({ path: url.pathname, source: req.headers['x-parity-client'], userAgent: req.headers['user-agent'], hwid: req.headers['x-hwid'], deviceOs: req.headers['x-device-os'], osVersion: req.headers['x-ver-os'], deviceModel: req.headers['x-device-model'], ip: req.headers['x-remnawave-real-ip'] });
     if (url.pathname.includes('synthetic-not-found')) { res.writeHead(404); return res.end('synthetic not found'); }
@@ -207,6 +237,36 @@ try {
   assert(seen.some((entry) => entry.userAgent === 'Happ Synthetic/1.0' && entry.hwid === undefined && entry.deviceOs === undefined && entry.osVersion === undefined && entry.deviceModel === undefined), 'Fake panel did not receive missing x-hwid and device metadata as absent');
   assert(seen.some((entry) => entry.path.endsWith(`/${REQUEST_TEMPLATE_TYPE.XRAY_JSON}`)) && seen.some((entry) => entry.path.endsWith(`/${REQUEST_TEMPLATE_TYPE.MIHOMO}`)), 'Fake panel did not receive explicit format selectors');
   console.log(`HTTP parity passed for ${cases.length} synthetic cases; stock image ${imageId} is linux/amd64.`);
+
+  for (const which of browserPaths) {
+    const headers = { 'user-agent': 'Mozilla/5.0 synthetic browser', 'x-forwarded-for': '192.0.2.44', 'x-forwarded-proto': 'https' };
+    const response = await fetch(`http://127.0.0.1:32109/browser-${which}`, { headers });
+    const html = await response.text();
+    assert.equal(response.status, ({ denied: 404, missing: 404, unavailable: 503 })[which] ?? 200, `Unexpected browser status for ${which}`);
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/i);
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert(!html.includes('SYNTHETIC-PRIVATE-'), `Private panel data leaked into ${which} HTML`);
+    const encoded = html.match(/id="sbpg" data-panel="([^"]+)"/)?.[1];
+    if (['active', 'expired', 'unknown-origin'].includes(which)) {
+      assert(encoded, `Missing browser data for ${which}`);
+      const data = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+      if (which === 'active') {
+        assert.deepEqual(data, { status: 'active', expiresAt: '2099-01-01T00:00:00.000Z', subscriptionUrl: syntheticLink });
+        const script = html.match(/<script\b[^>]*\bsrc="(\/assets\/[^"?#]+\.js)"/)?.[1];
+        assert(script, 'Browser HTML did not reference a built JavaScript asset');
+        const session = response.headers.get('set-cookie')?.split(';', 1)[0];
+        assert(session?.startsWith('session='), 'Browser page did not set the session cookie needed for its assets');
+        const asset = await fetch(`http://127.0.0.1:32109${script}`, { headers: { ...headers, cookie: session } });
+        assert.equal(asset.status, 200, 'Built browser JavaScript was not served');
+        assert.match(asset.headers.get('content-type') ?? '', /javascript/i);
+      }
+      if (which === 'expired') assert.deepEqual(data, { status: 'expired', expiresAt: '2020-01-01T00:00:00.000Z' });
+      if (which === 'unknown-origin') assert.deepEqual(data, { status: 'unavailable' });
+    } else {
+      assert(!encoded && !html.includes(syntheticLink), `Unexpected subscription data in ${which} HTML`);
+    }
+  }
+  console.log(`Browser HTML checks passed for ${browserPaths.length} synthetic scenarios.`);
 } finally {
   for (const name of containers.reverse()) spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
   await new Promise((resolve) => panel.close(resolve));
