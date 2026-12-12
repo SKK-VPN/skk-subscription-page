@@ -201,7 +201,7 @@ export class WebpageService implements OnApplicationBootstrap {
             if (!subscriptionDataResponse.isOk || !subscriptionDataResponse.response) {
                 const status = subscriptionDataResponse.failureStatus ?? 503;
                 if (status === 404) this.sendUnavailablePage(res);
-                else res.status(status).type('text/plain').send('Страница подписки временно недоступна.');
+                else this.sendTemporaryUnavailablePage(res, status);
                 return;
             }
 
@@ -220,7 +220,7 @@ export class WebpageService implements OnApplicationBootstrap {
             if (!subpageConfigResponse.isOk || !subpageConfigResponse.response) {
                 const status = subpageConfigResponse.failureStatus ?? 503;
                 if (status === 404) this.sendUnavailablePage(res);
-                else res.status(status).type('text/plain').send('Страница подписки временно недоступна.');
+                else this.sendTemporaryUnavailablePage(res, status);
                 return;
             }
 
@@ -238,37 +238,62 @@ export class WebpageService implements OnApplicationBootstrap {
                 subscriptionInfo.ssConfLinks = {};
             }
 
+            const pageData = getSafeSubscriptionPageData(subscriptionInfo);
+            const html = this.indexTemplate({
+                metaTitle: 'SKK VPN — подписка',
+                metaDescription: 'Состояние подписки SKK VPN и подключение устройства.',
+                panelData: Buffer.from(JSON.stringify(pageData)).toString('base64'),
+            });
+
             res.cookie('session', this.generateJwtForCookie(subpageConfig.subpageConfigUuid), {
                 httpOnly: true,
                 secure: !isDevelopment(),
                 maxAge: 1_800_000, // 30 minutes
             });
 
-            const pageData = getSafeSubscriptionPageData(subscriptionInfo);
-
-            res.type('html').send(
-                this.indexTemplate({
-                    metaTitle: 'SKK VPN — подписка',
-                    metaDescription: 'Состояние подписки SKK VPN и подключение устройства.',
-                    panelData: Buffer.from(JSON.stringify(pageData)).toString('base64'),
-                }),
-            );
-        } catch (error) {
+            res.type('html').send(html);
+        } catch {
             this.logger.error('Error while rendering subscription webpage.');
-            res.status(503).type('text/plain').send('Страница подписки временно недоступна.');
+            this.sendTemporaryUnavailablePage(res, 503);
             return;
         }
     }
 
     private sendUnavailablePage(res: Response): void {
-        res.status(404).type('html').send(`<!doctype html>
+        this.sendStandaloneErrorPage(
+            res,
+            404,
+            'SKK VPN — ссылка недоступна',
+            'Ссылка недоступна',
+            'Проверьте ссылку или обратитесь в поддержку.',
+        );
+    }
+
+    private sendTemporaryUnavailablePage(res: Response, status: number): void {
+        this.sendStandaloneErrorPage(
+            res,
+            status,
+            'SKK VPN — временно недоступна',
+            'Страница временно недоступна',
+            'Попробуйте обновить страницу позже или обратитесь в поддержку.',
+        );
+    }
+
+    private sendStandaloneErrorPage(
+        res: Response,
+        status: number,
+        title: string,
+        heading: string,
+        message: string,
+    ): void {
+        res.status(status).type('html').send(`<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
-<title>SKK VPN — ссылка недоступна</title>
+<title>${title}</title>
 <style>
 :root{color-scheme:light;background:#f6f9fc;color:#202c3a;font:500 16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{min-height:100dvh;margin:0;display:grid;place-items:center;padding:24px}
@@ -277,12 +302,15 @@ main{width:min(100%,440px);padding:32px;border:1px solid #dbe5ef;border-radius:2
 .mark{width:34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#40afef;color:#10283a;font-size:18px}
 h1{margin:0;font-size:25px;line-height:1.2;letter-spacing:-.035em}p{margin:12px 0 24px;color:#667789}
 a{min-height:44px;display:inline-flex;align-items:center;padding:0 16px;border-radius:12px;background:#087eae;color:white;text-decoration:none;font-weight:600}
+a.secondary{background:transparent;color:#087eae;padding:0 8px}
 a:focus-visible{outline:3px solid #40afef;outline-offset:3px}
 </style>
 </head>
 <body><main><div class="brand"><span class="mark" aria-hidden="true">S</span>SKK VPN</div>
-<h1>Ссылка недоступна</h1><p>Проверьте ссылку или обратитесь в поддержку.</p>
-<a href="https://t.me/skk_manager" rel="noreferrer">Написать в поддержку</a></main></body>
+<h1>${heading}</h1><p>${message}</p>
+<a href="https://t.me/skk_manager" rel="noreferrer">Написать в поддержку</a>
+<a class="secondary" href="https://github.com/SKK-VPN/skk-subscription-page" rel="noreferrer">Исходный код и лицензии</a>
+<p>© 2025 Remnawave · AGPL-3.0-only · Без гарантий</p></main></body>
 </html>`);
     }
 }

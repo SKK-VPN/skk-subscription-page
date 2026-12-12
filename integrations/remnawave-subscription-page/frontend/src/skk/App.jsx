@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight, Check, ChevronDown, Copy, Download, Laptop, Monitor, Plus,
+  ArrowUpRight, ChevronDown, Copy, Download, Laptop, Monitor, Plus,
   QrCode, Smartphone, SmartphoneNfc, Tv, UserRound, X
 } from 'lucide-react'
 import QR from './Qr'
@@ -13,6 +13,7 @@ import { copySubscriptionUrl, getSubscriptionImportLink } from './subscription-a
 
 const account = 'https://app.skkvpn.my'
 const support = 'https://t.me/skk_manager'
+const source = 'https://github.com/SKK-VPN/skk-subscription-page'
 const guides = Object.fromEntries(PLATFORM_GUIDES.map(guide => [guide.key, guide]))
 const devices = [
   ['ios', 'iPhone', Smartphone, 'UXWay', 'App Store', ['INCY', 'Happ'], 'Разрешите добавить конфигурацию VPN и нажмите кнопку подключения в UXWay.'],
@@ -132,7 +133,11 @@ export function App({ data = readPageData() }) {
         : expired ? <section className="setup restore"><h2>Продлите подписку</h2><p>Войдите в личный кабинет, откройте раздел оплаты и выберите тариф. После оплаты вернитесь на эту страницу и обновите её.</p><Link className="btn primary" path="/billing">Продлить в личном кабинете</Link></section>
           : <Setup notify={notify} move={move} initial={initial} subscriptionUrl={valid.subscriptionUrl}/>}
     </div>
-    <footer><a href={support} target="_blank" rel="noreferrer">Поддержка<ArrowUpRight size={15}/></a><span><Check size={14}/>Ваши данные не сохраняются в браузере</span></footer>
+    <footer>
+      <a href={support} target="_blank" rel="noreferrer">Поддержка<ArrowUpRight size={15}/></a>
+      <a href={source} target="_blank" rel="noreferrer">Исходный код и лицензии<ArrowUpRight size={15}/></a>
+      <small>© 2025 Remnawave · AGPL-3.0-only · Без гарантий</small>
+    </footer>
     <div className={'toast' + (toast ? ' visible' : '')} role="status">{toast}</div>
   </>
 }

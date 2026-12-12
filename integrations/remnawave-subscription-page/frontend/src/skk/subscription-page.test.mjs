@@ -28,6 +28,11 @@ test('active state shows the exact imported and manual subscription URL without 
   }))
 
   assert.match(html, /Подписка активна/)
+  assert.match(html, /<a[^>]+href="https:\/\/github\.com\/SKK-VPN\/skk-subscription-page"[^>]+rel="noreferrer"/)
+  assert.ok(html.includes('Исходный код и лицензии'))
+  assert.ok(html.includes('rel="noreferrer"'))
+  assert.ok(html.includes('© 2025 Remnawave · AGPL-3.0-only · Без гарантий'))
+  assert.ok(!html.includes('Ваши данные не сохраняются в браузере'))
   assert.ok(html.includes(`uxway://add/${subscriptionUrl}`))
   assert.ok(html.includes(`value="${subscriptionUrl}"`))
   assert.ok(!html.includes('synthetic-user'))
@@ -42,10 +47,16 @@ test('expired and unavailable states do not render import, copy, or QR actions',
   }))
 
   assert.match(expired, /Подписка истекла/)
+  assert.ok(expired.includes('href="https://github.com/SKK-VPN/skk-subscription-page"'))
+  assert.ok(!expired.includes('Ваши данные не сохраняются в браузере'))
   assert.ok(!expired.includes('uxway://add/'))
   assert.ok(!expired.includes('Скопировать ссылку'))
   assert.match(unavailable, /Ссылка недоступна/)
+  const sourceHref = unavailable.match(/href="(https:\/\/github\.com\/SKK-VPN\/skk-subscription-page[^"]*)"/)?.[1]
+  assert.equal(sourceHref, 'https://github.com/SKK-VPN/skk-subscription-page')
+  assert.ok(unavailable.includes('Исходный код и лицензии'))
   assert.ok(!unavailable.includes(subscriptionUrl))
+  assert.ok(!unavailable.includes('Ваши данные не сохраняются в браузере'))
 })
 
 test('copy, app import, and local QR generation use the same exact URL input', async () => {

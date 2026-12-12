@@ -71,6 +71,26 @@ function makeResponse() {
     return { result, response };
 }
 
+function expectStandaloneErrorPage(
+    result: ReturnType<typeof makeResponse>['result'],
+    status: number,
+): void {
+    expect(result.statusCode).toBe(status);
+    expect(result.cookieCalls).toBe(0);
+    expect(result.contentType).toBe('html');
+    expect(result.headers['Cache-Control']).toContain('no-store');
+    expect(result.headers['Referrer-Policy']).toBe('no-referrer');
+    expect(result.html).toContain('href="https://github.com/SKK-VPN/skk-subscription-page"');
+    expect(result.html).toContain('Исходный код и лицензии');
+    expect(result.html).toContain('© 2025 Remnawave · AGPL-3.0-only · Без гарантий');
+    expect(result.html).toContain('rel="noreferrer"');
+    expect(result.html).not.toContain('<script');
+    expect(result.html).not.toContain('/assets');
+    expect(result.html).not.toContain('SENTINEL');
+    expect(result.html).not.toContain('Bearer');
+    expect(result.html).not.toContain(subscriptionUrl);
+}
+
 describe('WebpageService personalized browser rendering', () => {
     it('sends only the minimal active data with no-store and no-referrer headers', async () => {
         const service = makeService(
@@ -101,19 +121,18 @@ describe('WebpageService personalized browser rendering', () => {
         );
         const { result, response } = makeResponse();
 
-        await service.serveWebpage('192.0.2.10', { headers: {} } as never, response as never, 'SENTINEL-PATH');
+        await service.serveWebpage(
+            '192.0.2.10',
+            {
+                headers: { referer: 'https://example.invalid/SENTINEL-REFERRER' },
+                originalUrl: '/synthetic-link?token=SENTINEL-QUERY',
+            } as never,
+            response as never,
+            'SENTINEL-PATH',
+        );
 
-        expect(result.statusCode).toBe(404);
-        expect(result.cookieCalls).toBe(0);
-        expect(result.headers['Cache-Control']).toContain('no-store');
-        expect(result.headers['Referrer-Policy']).toBe('no-referrer');
-        expect(result.contentType).toBe('html');
         expect(result.html).toContain('Ссылка недоступна');
-        expect(result.html).not.toContain('<script');
-        expect(result.html).not.toContain('/assets');
-        expect(result.html).not.toContain('SENTINEL-PATH');
-        expect(result.html).not.toContain(subscriptionUrl);
-        expect(result.html).not.toContain('Bearer');
+        expectStandaloneErrorPage(result, 404);
     });
 
     it('fails closed for SRR false and malformed access data on a first visit', async () => {
@@ -129,13 +148,8 @@ describe('WebpageService personalized browser rendering', () => {
 
             await service.serveWebpage('192.0.2.10', { headers: {} } as never, response as never, 'SENTINEL-PATH');
 
-            expect(result.statusCode).toBe(404);
-            expect(result.cookieCalls).toBe(0);
             expect(result.html).toContain('Ссылка недоступна');
-            expect(result.html).not.toContain('<script');
-            expect(result.html).not.toContain('/assets');
-            expect(result.html).not.toContain('SENTINEL-PATH');
-            expect(result.html).not.toContain(subscriptionUrl);
+            expectStandaloneErrorPage(result, 404);
         }
 
         const malformedInfo = makeSubscriptionInfo({ isFound: 'true' });
@@ -147,26 +161,55 @@ describe('WebpageService personalized browser rendering', () => {
 
         await malformedService.serveWebpage('192.0.2.10', { headers: {} } as never, response as never, 'SENTINEL-PATH');
 
-        expect(result.statusCode).toBe(404);
-        expect(result.cookieCalls).toBe(0);
         expect(result.html).toContain('Ссылка недоступна');
-        expect(result.html).not.toContain('<script');
-        expect(result.html).not.toContain('/assets');
-        expect(result.html).not.toContain(subscriptionUrl);
+        expectStandaloneErrorPage(result, 404);
     });
 
     it('returns a generic 503 for panel outages without exposing exception details', async () => {
-        const service = makeService({ isOk: false, failureStatus: 503 }, { isOk: false });
+        const serviceInfoOutage = makeService({ isOk: false, failureStatus: 503 }, { isOk: false });
+        const serviceConfigOutage = makeService(
+            { isOk: true, response: { response: makeSubscriptionInfo() } },
+            { isOk: false, failureStatus: 503 },
+        );
+
+        for (const service of [serviceInfoOutage, serviceConfigOutage]) {
+            const { result, response } = makeResponse();
+            await service.serveWebpage(
+                '192.0.2.10',
+                {
+                    headers: { referer: 'https://example.invalid/SENTINEL-REFERRER' },
+                    originalUrl: '/synthetic-link?token=SENTINEL-QUERY',
+                } as never,
+                response as never,
+                'SENTINEL-PATH',
+            );
+
+            expect(result.html).toContain('Страница временно недоступна');
+            expectStandaloneErrorPage(result, 503);
+        }
+    });
+
+    it('renders a static 503 without setting a cookie when HTML rendering throws', async () => {
+        const service = makeService(
+            { isOk: true, response: { response: makeSubscriptionInfo() } },
+            { isOk: true, response: { webpageAllowed: true, subpageConfigUuid: null } },
+        );
+        (service as never as { indexTemplate: typeof indexTemplate }).indexTemplate = (() => {
+            throw new Error('SENTINEL-RENDER-EXCEPTION');
+        }) as never;
         const { result, response } = makeResponse();
 
-        await service.serveWebpage('192.0.2.10', { headers: {} } as never, response as never, 'SENTINEL-PATH');
+        await service.serveWebpage(
+            '192.0.2.10',
+            {
+                headers: { referer: 'https://example.invalid/SENTINEL-REFERRER' },
+                originalUrl: '/synthetic-link?token=SENTINEL-QUERY',
+            } as never,
+            response as never,
+            'SENTINEL-PATH',
+        );
 
-        expect(result.statusCode).toBe(503);
-        expect(result.html).toBe('Страница подписки временно недоступна.');
-        expect(result.cookieCalls).toBe(0);
-        expect(result.html).not.toContain('<script');
-        expect(result.html).not.toContain('/assets');
-        expect(result.html).not.toContain('SENTINEL');
-        expect(result.headers['Cache-Control']).toContain('no-store');
+        expect(result.html).toContain('Страница временно недоступна');
+        expectStandaloneErrorPage(result, 503);
     });
 });
