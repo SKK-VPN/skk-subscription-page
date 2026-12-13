@@ -19,6 +19,7 @@
     "cb": "vite build",
     "start:preview": "vite preview --port 3334",
     "test:qr": "node scripts/verify-qr.mjs",
+    "test:built-layout": "node scripts/verify-built-layout.mjs",
     "test:synthetic": "node --test src/skk/subscription-page.test.mjs",
     "serve": "NODE_ENV=production tsc && vite build && vite preview --port 3334",
     "serve:dev": "cross-env NODE_ENV=production DOMAIN_OVERRIDE=1 tsc && vite build && vite preview --port 3334",
